@@ -35,11 +35,19 @@ ENV/
 env.bak/
 venv.bak/
 
+# Environment variables (Database credentials, etc.)
+.env
+.env.*
+!.env.example
+
 # SQLite Database (Local attendance data)
 *.db
 *.db-journal
 *.sqlite
 *.sqlite3
+
+# Captured attendance photos
+captures/
 
 # Operating System & Editors
 .DS_Store

@@ -9,7 +9,7 @@ Prototype aplikasi absensi berbasis pengenalan wajah (*Face Recognition*) menggu
 1. **Registrasi Wajah (Face Registration)**
    - Input ID/NIP dan Nama Karyawan.
    - Tangkap foto langsung dari webcam browser atau upload gambar.
-   - YuNet mendeteksi wajah dan 5 landmark, lalu SFace mengekstrak embedding 128-dimensi ke SQLite (`attendance.db`).
+   - YuNet mendeteksi wajah dan 5 landmark, lalu SFace mengekstrak embedding 128-dimensi ke MySQL (`attendance_db`).
 
 2. **Absensi Check-In / Check-Out**
    - Toggle pilihan presensi (Check-In / Check-Out).
@@ -36,7 +36,8 @@ Prototype aplikasi absensi berbasis pengenalan wajah (*Face Recognition*) menggu
 attendance-prototype/
 ├── app.py                     # Server FastAPI & API Endpoints
 ├── face_engine.py             # Engine YuNet (Detector) & SFace (Recognizer)
-├── database.py                # Database SQLite (users & attendance_logs)
+├── database.py                # Database MySQL via PyMySQL + .env (users & attendance_logs)
+├── .env.example               # Template konfigurasi koneksi MySQL
 ├── models/                    # Model ONNX resmi (auto-download jika belum ada)
 │   ├── face_detection_yunet_2023mar.onnx
 │   └── face_recognition_sface_2021dec.onnx
@@ -56,6 +57,27 @@ attendance-prototype/
 ---
 
 ## ⚡ Quick Installation & Run
+
+### 0. Konfigurasi Database MySQL (`.env`)
+Pastikan service MySQL / MariaDB sudah aktif, lalu salin `.env.example` menjadi `.env` (otomatis dibuat saat menjalankan `run.sh` / `run.bat`) dan sesuaikan kredensialnya:
+```bash
+cp .env.example .env
+```
+Isi file `.env`:
+```env
+DB_HOST=127.0.0.1
+DB_PORT=3306
+DB_USER=root
+DB_PASSWORD=
+DB_NAME=attendance_db
+
+# Set false setelah semua peserta selesai registrasi
+ALLOW_REGISTRATION=true
+ALLOW_DELETE=true
+ADMIN_PIN=123456
+APP_PREFIX=
+```
+*(Database, tabel `users`, dan `attendance_logs` akan otomatis dibuat saat aplikasi pertama kali dijalankan).*
 
 ### 🐧 Linux & macOS
 
@@ -132,6 +154,52 @@ Untuk memverifikasi bahwa model OpenCV, deteksi multi-wajah, dan endpoint API be
 .\.venv\Scripts\python test_multi_face.py
 .\.venv\Scripts\python test_api.py
 ```
+
+---
+
+## 🚀 Deploy di VM CyberPanel (Subfolder, misal `https://airaai.my.id/absen/`)
+
+1. **Siapkan Database di CyberPanel**
+   - Masuk CyberPanel → **Databases → Create Database**, lalu isi `DB_HOST`, `DB_USER`, `DB_PASSWORD`, dan `DB_NAME` di `.env`.
+   - Set `ADMIN_PIN` yang aman di `.env`.
+
+2. **Jalankan FastAPI via `systemd`**
+   Buat `/etc/systemd/system/attendance.service`:
+   ```ini
+   [Unit]
+   Description=Face Attendance MVP
+   After=network.target mysql.service
+
+   [Service]
+   User=www-data
+   WorkingDirectory=/opt/attendance-prototype
+   ExecStart=/opt/attendance-prototype/.venv/bin/uvicorn app:app --host 127.0.0.1 --port 8000
+   Restart=always
+
+   [Install]
+   WantedBy=multi-user.target
+   ```
+   Aktifkan: `sudo systemctl enable --now attendance`
+
+3. **Pasang Reverse Proxy Subfolder di OpenLiteSpeed (CyberPanel)**
+   - Pastikan website `airaai.my.id` sudah memiliki **SSL (HTTPS)** agar kamera browser bisa diakses dari HP.
+   - Di OpenLiteSpeed WebAdmin (`https://IP_VM:7080`) → Virtual Host `airaai.my.id` → **External App** → Add **Web Server**:
+     - Name: `attendance_app`
+     - Address: `127.0.0.1:8000`
+   - Di menu **Rewrite** (atau **Manage → Rewrite Rules** di CyberPanel) tambahkan di bagian paling atas:
+     ```apache
+     RewriteRule ^/absen$ /absen/ [R=301,L]
+     RewriteRule ^/absen/(.*)$ http://attendance_app/$1 [P,L]
+     ```
+     *(Biarkan `APP_PREFIX=` kosong di `.env` karena rewrite rule di atas sudah memotong `/absen/`. Jika proxy meneruskan `/absen/` apa adanya tanpa dipotong, isi `APP_PREFIX=/absen` di `.env`.)*
+
+4. **Tutup Registrasi Setelah Semua Terdaftar**
+   Ubah di `.env`:
+   ```env
+   ALLOW_REGISTRATION=false
+   ALLOW_DELETE=false
+   ```
+   Lalu restart service: `sudo systemctl restart attendance`.
 
 ---
 

@@ -26,6 +26,12 @@ if not exist ".venv" (
     call .venv\Scripts\activate.bat
 )
 
+:: 2.5 Siapkan .env jika belum ada
+if not exist ".env" if exist ".env.example" (
+    echo [INFO] Membuat file .env dari .env.example...
+    copy .env.example .env >nul
+)
+
 :: 3. Cek & Download Model ONNX jika belum ada
 if not exist "models" mkdir models
 

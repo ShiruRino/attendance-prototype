@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Face Attendance Prototype - SFace & YuNet</title>
+  <title>Face Attendance GARISDev</title>
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- Lucide Icons -->
@@ -19,13 +19,10 @@
           <i data-lucide="scan-face" class="w-5 h-5"></i>
         </div>
         <div>
-          <h1 class="font-bold text-base text-zinc-100 tracking-tight flex items-center gap-2">
-            Face Attendance MVP
-            <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-zinc-900 text-zinc-400 border border-zinc-800">
-              SFace + YuNet
-            </span>
+          <h1 class="font-bold text-base text-zinc-100 tracking-tight">
+            Face Attendance GARISDev
           </h1>
-          <p class="text-xs text-zinc-500">Prototype Presensi Wajah Ringkas & Cepat</p>
+          <p class="text-xs text-zinc-500">Presensi Wajah Peserta PKL</p>
         </div>
       </div>
 
@@ -56,7 +53,7 @@
       </button>
       <button onclick="switchTab('tab-logs')" id="btn-tab-logs" class="px-4 py-3 text-sm font-medium border-b-2 border-transparent text-zinc-400 hover:text-zinc-200 flex items-center gap-2 transition-colors">
         <i data-lucide="history" class="w-4 h-4"></i>
-        Riwayat Kehadiran (<span id="log-count">0</span>)
+        Riwayat Kehadiran <span id="log-count-wrap" class="hidden">(<span id="log-count">0</span>)</span>
       </button>
     </div>
   </div>
@@ -204,7 +201,10 @@
           <h2 class="text-base font-bold text-zinc-100 flex items-center gap-2">
             <i data-lucide="user-plus" class="w-4 h-4 text-blue-400"></i> Registrasi Wajah Baru
           </h2>
-          <p class="text-xs text-zinc-500 mt-1">Daftarkan nama, ID karyawan, dan snapshot wajah untuk disimpan embedding-nya (SFace).</p>
+          <p class="text-xs text-zinc-500 mt-1">Daftarkan nama, ID/NIS, dan snapshot wajah untuk disimpan embedding-nya (SFace).</p>
+          <p class="text-[11px] text-zinc-400 mt-2 bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2">
+            Tips: pastikan pencahayaan cukup, wajah menghadap depan, dan lepas masker/topi.
+          </p>
         </div>
 
         <form id="form-register" onsubmit="handleRegisterSubmit(event)" class="space-y-4">
@@ -267,16 +267,46 @@
             </h2>
             <p class="text-xs text-zinc-500 mt-0.5">Catatan kehadiran yang telah diverifikasi dan dikonfirmasi.</p>
           </div>
-          <button onclick="loadLogs()" class="px-3 py-1.5 bg-zinc-800 hover:bg-zinc-750 border border-zinc-700 rounded-lg text-xs font-medium text-zinc-300 flex items-center gap-1.5">
-            <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> Refresh
-          </button>
+          <div class="flex items-center gap-2">
+            <button id="btn-lock-logs" onclick="lockLogs()" class="hidden px-3 py-1.5 bg-zinc-800 hover:bg-zinc-750 border border-zinc-700 rounded-lg text-xs font-medium text-zinc-300 flex items-center gap-1.5">
+              <i data-lucide="lock" class="w-3.5 h-3.5"></i> Kunci
+            </button>
+            <button id="btn-refresh-logs" onclick="loadLogs()" class="hidden px-3 py-1.5 bg-zinc-800 hover:bg-zinc-750 border border-zinc-700 rounded-lg text-xs font-medium text-zinc-300 flex items-center gap-1.5">
+              <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> Refresh
+            </button>
+          </div>
         </div>
 
-        <div class="overflow-x-auto">
+        <!-- Lock Screen PIN untuk Riwayat -->
+        <div id="logs-lock-box" class="bg-zinc-950/70 border border-zinc-800 rounded-xl p-6 max-w-md mx-auto my-4 text-center">
+          <div class="w-10 h-10 rounded-xl bg-zinc-900 border border-zinc-800 flex items-center justify-center text-blue-400 mx-auto mb-3">
+            <i data-lucide="lock" class="w-5 h-5"></i>
+          </div>
+          <h3 class="text-sm font-semibold text-zinc-100">Riwayat Presensi Terkunci</h3>
+          <p class="text-xs text-zinc-500 mt-1 mb-4">Masukkan PIN Admin untuk melihat log presensi dan foto capture.</p>
+          <form id="form-logs-pin" onsubmit="unlockLogs(event)" class="space-y-3 text-left">
+            <input
+              type="password"
+              id="logs-pin-input"
+              inputmode="numeric"
+              autocomplete="off"
+              required
+              placeholder="Masukkan PIN Admin"
+              class="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm text-zinc-100 font-mono text-center focus:outline-none focus:border-blue-500 transition"
+            />
+            <p id="logs-pin-error" class="hidden text-xs text-zinc-300 bg-zinc-900 border border-zinc-700 rounded-lg px-2.5 py-1.5 text-center"></p>
+            <button type="submit" id="btn-unlock-logs" class="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-xl text-sm transition shadow-sm flex items-center justify-center gap-1.5">
+              <i data-lucide="unlock" class="w-4 h-4"></i> Buka Riwayat
+            </button>
+          </form>
+        </div>
+
+        <div id="logs-table-wrapper" class="hidden overflow-x-auto">
           <table class="w-full text-left text-sm text-zinc-300">
             <thead class="text-xs uppercase text-zinc-500 border-b border-zinc-800 bg-zinc-950/40">
               <tr>
                 <th class="py-3 px-4">No</th>
+                <th class="py-3 px-4">Capture</th>
                 <th class="py-3 px-4">ID Karyawan</th>
                 <th class="py-3 px-4">Nama</th>
                 <th class="py-3 px-4">Tipe Absensi</th>
@@ -286,7 +316,7 @@
             </thead>
             <tbody id="logs-tbody" class="divide-y divide-zinc-800/70">
               <tr>
-                <td colspan="6" class="py-6 text-center text-zinc-500">Belum ada riwayat absensi.</td>
+                <td colspan="7" class="py-6 text-center text-zinc-500">Belum ada riwayat absensi.</td>
               </tr>
             </tbody>
           </table>
@@ -314,7 +344,7 @@
                 <th class="py-3 px-4">ID</th>
                 <th class="py-3 px-4">Nama</th>
                 <th class="py-3 px-4">Tanggal Daftar</th>
-                <th class="py-3 px-4 text-right">Aksi</th>
+                <th id="users-action-header" class="py-3 px-4 text-right">Aksi</th>
               </tr>
             </thead>
             <tbody id="users-tbody" class="divide-y divide-zinc-800/70">
@@ -412,10 +442,53 @@
     </div>
   </div>
 
+  <!-- ==================== MODAL HAPUS USER + PIN ADMIN ==================== -->
+  <div id="modal-delete-pin" class="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 hidden">
+    <div class="bg-zinc-900 border border-zinc-800 w-full max-w-sm rounded-2xl p-6 shadow-2xl relative">
+      <div class="flex items-center justify-between pb-3 border-b border-zinc-800 mb-4">
+        <h3 class="font-bold text-base text-zinc-100 flex items-center gap-2">
+          <i data-lucide="lock" class="w-4 h-4 text-blue-400"></i> Hapus Karyawan
+        </h3>
+        <button type="button" onclick="closeDeleteModal()" class="text-zinc-500 hover:text-zinc-300">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <form id="form-delete-pin" onsubmit="submitDeleteUser(event)" class="space-y-4">
+        <p class="text-xs text-zinc-400">
+          Anda akan menghapus data wajah karyawan dengan ID:
+          <strong id="delete-target-id" class="font-mono text-zinc-100">-</strong>
+        </p>
+
+        <div id="delete-pin-wrapper">
+          <label for="delete-pin-input" class="block text-xs font-semibold text-zinc-400 uppercase mb-1.5">PIN Admin</label>
+          <input
+            type="password"
+            id="delete-pin-input"
+            inputmode="numeric"
+            autocomplete="off"
+            placeholder="Masukkan PIN Admin"
+            class="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm text-zinc-100 font-mono focus:outline-none focus:border-blue-500 transition"
+          />
+          <p id="delete-pin-error" class="hidden text-xs text-zinc-300 mt-2 bg-zinc-950 border border-zinc-700 rounded-lg px-2.5 py-1.5"></p>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3 pt-1">
+          <button type="button" onclick="closeDeleteModal()" class="py-2.5 px-4 bg-zinc-800 hover:bg-zinc-750 text-zinc-300 font-medium rounded-xl text-sm transition border border-zinc-700">
+            Batal
+          </button>
+          <button type="submit" id="btn-confirm-delete" class="py-2.5 px-4 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-xl text-sm transition shadow-sm">
+            Hapus Data
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Hidden Canvas for frame snapshotting -->
   <canvas id="hidden-canvas" class="hidden"></canvas>
 
   <!-- Scripts -->
-  <script src="/static/app.js"></script>
+  <script src="static/app.js?v={{ js_version }}"></script>
 </body>
 </html>

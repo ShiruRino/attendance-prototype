@@ -7,6 +7,14 @@ let registrationSnapshotBase64 = null;
 let activeCandidates = [];
 let selectedCandidateIndex = 0;
 let activeRecognitionData = null;
+let activeSnapshotBase64 = null;
+let appConfig = {
+  allow_registration: true,
+  allow_delete: true,
+  pin_required_for_delete: true,
+  pin_required_for_logs: true
+};
+let unlockedLogsPin = null;
 let isCameraMirrored = localStorage.getItem("camera_mirrored") !== "false"; // default true (flip/mirror)
 
 // DOM Elements
@@ -33,17 +41,40 @@ const modalFallbackBadge = document.getElementById("modal-fallback-badge");
 const btnModalConfirm = document.getElementById("btn-modal-confirm");
 
 // Initialize on Load
-document.addEventListener("DOMContentLoaded", () => {
+document.addEventListener("DOMContentLoaded", async () => {
   updateClock();
   setInterval(updateClock, 1000);
   applyCameraMirror();
   startWebcam();
+  await loadConfig();
   loadLogs();
   loadUsers();
   if (window.lucide) {
     lucide.createIcons();
   }
 });
+
+async function loadConfig() {
+  try {
+    const res = await fetch("api/config");
+    if (!res.ok) return;
+    appConfig = await res.json();
+
+    const btnReg = document.getElementById("btn-tab-registration");
+    const tabReg = document.getElementById("tab-registration");
+    if (!appConfig.allow_registration) {
+      if (btnReg) btnReg.classList.add("hidden");
+      if (tabReg) tabReg.classList.add("hidden");
+    }
+
+    const actionHeader = document.getElementById("users-action-header");
+    if (!appConfig.allow_delete && actionHeader) {
+      actionHeader.classList.add("hidden");
+    }
+  } catch (err) {
+    console.warn("Gagal memuat konfigurasi:", err);
+  }
+}
 
 // Real-time Clock
 function updateClock() {
@@ -84,6 +115,9 @@ function switchTab(tabId) {
   } else if (tabId === "tab-registration" && webcamStream) {
     regVideo.srcObject = webcamStream;
     regVideo.play().catch(e => console.log(e));
+  } else if (tabId === "tab-logs" && appConfig.pin_required_for_logs && !unlockedLogsPin) {
+    const pinInput = document.getElementById("logs-pin-input");
+    if (pinInput) setTimeout(() => pinInput.focus(), 50);
   }
   
   if (window.lucide) {
@@ -191,7 +225,7 @@ async function processRecognition(imageBase64) {
   scanningOverlay.classList.remove("hidden");
 
   try {
-    const response = await fetch("/api/recognize", {
+    const response = await fetch("api/recognize", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -221,6 +255,7 @@ async function processRecognition(imageBase64) {
 // Modal Konfirmasi
 function openConfirmModal(data, imageBase64) {
   activeRecognitionData = data;
+  activeSnapshotBase64 = imageBase64;
   activeCandidates = data.candidates || [];
 
   // Update badge tipe absensi
@@ -255,7 +290,11 @@ function openConfirmModal(data, imageBase64) {
       if (c.recognized) {
         titleName = escapeHtml(c.name);
         subTitle = `<p class="text-[11px] font-mono text-zinc-400">${c.employee_id ? escapeHtml(c.employee_id) : '-'}</p>`;
-        badgeHtml = `<span class="inline-block mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-mono font-medium bg-blue-500/10 text-blue-400 border border-blue-500/20">${c.confidence_pct}% Cocok</span>`;
+        if (c.already_attended_today) {
+          badgeHtml = `<span class="inline-block mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-mono font-medium bg-zinc-800 text-zinc-300 border border-zinc-700">Sudah ${escapeHtml(data.attendance_type)} (${escapeHtml(c.today_attended_time)})</span>`;
+        } else {
+          badgeHtml = `<span class="inline-block mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-mono font-medium bg-blue-500/10 text-blue-400 border border-blue-500/20">${c.confidence_pct}% Cocok</span>`;
+        }
       } else if (c.is_suspected) {
         titleName = "Belum Terdaftar";
         subTitle = `<p class="text-[11px] text-zinc-400 truncate italic">Diduga: ${escapeHtml(c.suspected_name)}</p>`;
@@ -312,19 +351,31 @@ function selectCandidate(idx) {
     modalSimilarity.innerText = `${candidate.confidence_pct}% (Skor: ${candidate.similarity})`;
     modalSimilarity.className = "font-mono text-blue-400 font-semibold text-xs";
 
-    modalConfirmQuestion.innerText = "Apakah data identitas di atas sudah benar?";
-    modalConfirmQuestion.className = "text-center text-xs font-medium text-zinc-300 mb-4";
+    if (candidate.already_attended_today) {
+      const attType = activeRecognitionData.attendance_type;
+      modalConfirmQuestion.innerText = `Peringatan: ${candidate.name} sudah melakukan ${attType} hari ini pukul ${candidate.today_attended_time}.`;
+      modalConfirmQuestion.className = "text-center text-xs font-medium text-zinc-300 bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 mb-4";
 
-    btnModalConfirm.disabled = false;
-    btnModalConfirm.className = "py-2.5 px-4 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-xl text-sm transition flex items-center justify-center gap-1.5 cursor-pointer shadow-sm";
-    btnModalConfirm.innerHTML = `<i data-lucide="check" class="w-4 h-4"></i> Ya, Benar`;
+      btnModalConfirm.disabled = true;
+      btnModalConfirm.className = "py-2.5 px-4 bg-zinc-800 text-zinc-500 font-medium rounded-xl text-sm cursor-not-allowed border border-zinc-700/60 flex items-center justify-center gap-1.5";
+      btnModalConfirm.innerHTML = `<i data-lucide="alert-circle" class="w-4 h-4"></i> Sudah ${escapeHtml(attType)}`;
 
-    currentPendingAttendance = {
-      employee_id: candidate.employee_id,
-      name: candidate.name,
-      attendance_type: activeRecognitionData.attendance_type,
-      similarity: candidate.similarity
-    };
+      currentPendingAttendance = null;
+    } else {
+      modalConfirmQuestion.innerText = "Apakah data identitas di atas sudah benar?";
+      modalConfirmQuestion.className = "text-center text-xs font-medium text-zinc-300 mb-4";
+
+      btnModalConfirm.disabled = false;
+      btnModalConfirm.className = "py-2.5 px-4 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-xl text-sm transition flex items-center justify-center gap-1.5 cursor-pointer shadow-sm";
+      btnModalConfirm.innerHTML = `<i data-lucide="check" class="w-4 h-4"></i> Ya, Benar`;
+
+      currentPendingAttendance = {
+        employee_id: candidate.employee_id,
+        name: candidate.name,
+        attendance_type: activeRecognitionData.attendance_type,
+        similarity: candidate.similarity
+      };
+    }
   } else {
     // Wajah belum terdaftar / confidence kurang
     if (candidate.is_suspected) {
@@ -358,6 +409,7 @@ function selectCandidate(idx) {
 function closeConfirmModal() {
   modalConfirm.classList.add("hidden");
   currentPendingAttendance = null;
+  activeSnapshotBase64 = null;
 }
 
 // Submit Konfirmasi Absensi
@@ -368,14 +420,15 @@ async function submitAttendanceConfirmation() {
   btnModalConfirm.innerHTML = `<span class="inline-block animate-spin mr-2">🔄</span> Menyimpan...`;
 
   try {
-    const res = await fetch("/api/confirm_attendance", {
+    const res = await fetch("api/confirm_attendance", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         employee_id: currentPendingAttendance.employee_id,
         name: currentPendingAttendance.name,
         attendance_type: currentPendingAttendance.attendance_type,
-        similarity: currentPendingAttendance.similarity
+        similarity: currentPendingAttendance.similarity,
+        image: activeSnapshotBase64
       })
     });
 
@@ -383,12 +436,12 @@ async function submitAttendanceConfirmation() {
     btnModalConfirm.disabled = false;
     btnModalConfirm.innerHTML = `<i data-lucide="check" class="w-4 h-4"></i> Ya, Benar`;
 
-    if (result.success) {
+    if (res.ok && result.success) {
       showToast(`Absensi ${currentPendingAttendance.attendance_type} berhasil dicatat!`, "success");
       closeConfirmModal();
       loadLogs();
     } else {
-      showToast(result.message || "Gagal mencatat absensi", "error");
+      showToast(result.detail || result.message || "Gagal mencatat absensi", "error");
     }
   } catch (e) {
     btnModalConfirm.disabled = false;
@@ -440,7 +493,7 @@ async function handleRegisterSubmit(event) {
   btnSubmit.innerHTML = `<span class="inline-block animate-spin mr-2">🔄</span> Memproses Pendaftaran Wajah...`;
 
   try {
-    const res = await fetch("/api/register", {
+    const res = await fetch("api/register", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -454,7 +507,7 @@ async function handleRegisterSubmit(event) {
     btnSubmit.disabled = false;
     btnSubmit.innerHTML = `<i data-lucide="save" class="w-4 h-4"></i> Simpan Data Karyawan`;
 
-    if (data.success) {
+    if (res.ok && data.success) {
       showToast(data.message, "success");
       document.getElementById("form-register").reset();
       registrationSnapshotBase64 = null;
@@ -463,7 +516,7 @@ async function handleRegisterSubmit(event) {
       loadUsers();
       switchTab("tab-attendance");
     } else {
-      showToast(data.message || "Gagal mendaftarkan wajah", "error");
+      showToast(data.message || data.detail || "Gagal mendaftarkan wajah", "error");
     }
   } catch (err) {
     btnSubmit.disabled = false;
@@ -473,45 +526,92 @@ async function handleRegisterSubmit(event) {
   if (window.lucide) lucide.createIcons();
 }
 
-// Load Attendance Logs
-async function loadLogs() {
-  try {
-    const res = await fetch("/api/attendance_logs");
-    const data = await res.json();
-    const logs = data.logs || [];
+function openLockedLogsTab() {
+  switchTab("tab-logs");
+}
 
-    const logCountEl = document.getElementById("log-count");
-    if (logCountEl) logCountEl.innerText = logs.length;
+function renderLockedLogsState() {
+  const lockBox = document.getElementById("logs-lock-box");
+  const tableWrapper = document.getElementById("logs-table-wrapper");
+  const btnRefresh = document.getElementById("btn-refresh-logs");
+  const btnLock = document.getElementById("btn-lock-logs");
+  const countWrap = document.getElementById("log-count-wrap");
+  const miniTbody = document.getElementById("mini-log-tbody");
 
-    // Mini log table in Attendance Tab
-    const miniTbody = document.getElementById("mini-log-tbody");
-    if (miniTbody) {
-      if (logs.length === 0) {
-        miniTbody.innerHTML = `<tr><td colspan="3" class="py-4 text-center text-zinc-500">Belum ada absensi hari ini.</td></tr>`;
-      } else {
-        miniTbody.innerHTML = logs.slice(0, 5).map(item => `
-          <tr class="hover:bg-zinc-800/40 transition">
-            <td class="py-2.5 px-2 font-medium text-zinc-200">${escapeHtml(item.name)}</td>
-            <td class="py-2.5 px-2">
-              <span class="px-2 py-0.5 rounded text-[10px] font-mono font-medium bg-zinc-800 text-zinc-300 border border-zinc-700">
-                ${item.attendance_type}
-              </span>
-            </td>
-            <td class="py-2.5 px-2 text-zinc-500 text-[11px] font-mono text-right">${item.timestamp.split(" ")[1] || item.timestamp}</td>
-          </tr>
-        `).join("");
-      }
+  if (lockBox) lockBox.classList.remove("hidden");
+  if (tableWrapper) tableWrapper.classList.add("hidden");
+  if (btnRefresh) btnRefresh.classList.add("hidden");
+  if (btnLock) btnLock.classList.add("hidden");
+  if (countWrap) countWrap.classList.add("hidden");
+
+  if (miniTbody) {
+    miniTbody.innerHTML = `
+      <tr>
+        <td colspan="3" class="py-5 text-center text-zinc-500 space-y-2">
+          <p class="text-xs">Riwayat presensi terkunci (khusus admin).</p>
+          <button type="button" onclick="openLockedLogsTab()" class="mt-2 px-3 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-750 border border-zinc-700 text-[11px] font-medium text-zinc-200 transition">
+            Buka dengan PIN
+          </button>
+        </td>
+      </tr>`;
+  }
+}
+
+function renderUnlockedLogsState(logs) {
+  const lockBox = document.getElementById("logs-lock-box");
+  const tableWrapper = document.getElementById("logs-table-wrapper");
+  const btnRefresh = document.getElementById("btn-refresh-logs");
+  const btnLock = document.getElementById("btn-lock-logs");
+  const countWrap = document.getElementById("log-count-wrap");
+
+  if (lockBox) lockBox.classList.add("hidden");
+  if (tableWrapper) tableWrapper.classList.remove("hidden");
+  if (btnRefresh) btnRefresh.classList.remove("hidden");
+  if (btnLock) {
+    if (appConfig.pin_required_for_logs) btnLock.classList.remove("hidden");
+    else btnLock.classList.add("hidden");
+  }
+  if (countWrap) countWrap.classList.remove("hidden");
+
+  const logCountEl = document.getElementById("log-count");
+  if (logCountEl) logCountEl.innerText = logs.length;
+
+  // Mini log table in Attendance Tab
+  const miniTbody = document.getElementById("mini-log-tbody");
+  if (miniTbody) {
+    if (logs.length === 0) {
+      miniTbody.innerHTML = `<tr><td colspan="3" class="py-4 text-center text-zinc-500">Belum ada absensi hari ini.</td></tr>`;
+    } else {
+      miniTbody.innerHTML = logs.slice(0, 5).map(item => `
+        <tr class="hover:bg-zinc-800/40 transition">
+          <td class="py-2.5 px-2 font-medium text-zinc-200">${escapeHtml(item.name)}</td>
+          <td class="py-2.5 px-2">
+            <span class="px-2 py-0.5 rounded text-[10px] font-mono font-medium bg-zinc-800 text-zinc-300 border border-zinc-700">
+              ${item.attendance_type}
+            </span>
+          </td>
+          <td class="py-2.5 px-2 text-zinc-500 text-[11px] font-mono text-right">${item.timestamp.split(" ")[1] || item.timestamp}</td>
+        </tr>
+      `).join("");
     }
+  }
 
-    // Full log table in Logs Tab
-    const logsTbody = document.getElementById("logs-tbody");
-    if (logsTbody) {
-      if (logs.length === 0) {
-        logsTbody.innerHTML = `<tr><td colspan="6" class="py-6 text-center text-zinc-500">Belum ada riwayat absensi.</td></tr>`;
-      } else {
-        logsTbody.innerHTML = logs.map((item, idx) => `
+  // Full log table in Logs Tab
+  const logsTbody = document.getElementById("logs-tbody");
+  if (logsTbody) {
+    if (logs.length === 0) {
+      logsTbody.innerHTML = `<tr><td colspan="7" class="py-6 text-center text-zinc-500">Belum ada riwayat absensi.</td></tr>`;
+    } else {
+      logsTbody.innerHTML = logs.map((item, idx) => {
+        const captureCell = item.capture_path
+          ? `<a href="${escapeHtml(item.capture_path)}" target="_blank" title="Lihat foto capture">
+               <img src="${escapeHtml(item.capture_path)}" alt="Capture" class="w-10 h-10 rounded-lg object-cover border border-zinc-700 hover:border-blue-500 transition bg-black" />
+             </a>`
+          : `<span class="text-xs text-zinc-600 font-mono">-</span>`;
+        return `
           <tr class="hover:bg-zinc-800/40 transition">
             <td class="py-3 px-4 font-mono text-zinc-500">${idx + 1}</td>
+            <td class="py-3 px-4">${captureCell}</td>
             <td class="py-3 px-4 font-mono text-zinc-300">${escapeHtml(item.employee_id)}</td>
             <td class="py-3 px-4 font-semibold text-zinc-100">${escapeHtml(item.name)}</td>
             <td class="py-3 px-4">
@@ -522,10 +622,94 @@ async function loadLogs() {
             <td class="py-3 px-4 font-mono text-zinc-400">${(item.similarity * 100).toFixed(1)}%</td>
             <td class="py-3 px-4 font-mono text-zinc-500 text-right text-xs">${item.timestamp}</td>
           </tr>
-        `).join("");
-      }
+        `;
+      }).join("");
     }
+  }
+}
 
+function lockLogs() {
+  unlockedLogsPin = null;
+  const pinInput = document.getElementById("logs-pin-input");
+  const pinError = document.getElementById("logs-pin-error");
+  if (pinInput) pinInput.value = "";
+  if (pinError) {
+    pinError.innerText = "";
+    pinError.classList.add("hidden");
+  }
+  renderLockedLogsState();
+  showToast("Riwayat presensi dikunci", "info");
+}
+
+async function unlockLogs(event) {
+  event.preventDefault();
+  const pinInput = document.getElementById("logs-pin-input");
+  const pinError = document.getElementById("logs-pin-error");
+  const btnUnlock = document.getElementById("btn-unlock-logs");
+  const pin = pinInput ? pinInput.value : "";
+
+  if (pinError) {
+    pinError.innerText = "";
+    pinError.classList.add("hidden");
+  }
+  if (btnUnlock) {
+    btnUnlock.disabled = true;
+    btnUnlock.innerText = "Memeriksa PIN...";
+  }
+
+  try {
+    const res = await fetch("api/attendance_logs", {
+      headers: { "X-Admin-Pin": pin }
+    });
+    const data = await res.json();
+
+    if (res.ok) {
+      unlockedLogsPin = pin;
+      renderUnlockedLogsState(data.logs || []);
+      showToast("Riwayat presensi dibuka", "success");
+    } else {
+      const msg = data.detail || "PIN admin salah";
+      if (pinError) {
+        pinError.innerText = msg;
+        pinError.classList.remove("hidden");
+      }
+      if (pinInput) {
+        pinInput.value = "";
+        pinInput.focus();
+      }
+      showToast(msg, "error");
+    }
+  } catch (err) {
+    showToast("Gagal memverifikasi PIN admin", "error");
+  } finally {
+    if (btnUnlock) {
+      btnUnlock.disabled = false;
+      btnUnlock.innerHTML = `<i data-lucide="unlock" class="w-4 h-4"></i> Buka Riwayat`;
+      if (window.lucide) lucide.createIcons();
+    }
+  }
+}
+
+// Load Attendance Logs
+async function loadLogs() {
+  if (appConfig.pin_required_for_logs && !unlockedLogsPin) {
+    renderLockedLogsState();
+    return;
+  }
+
+  try {
+    const headers = {};
+    if (unlockedLogsPin) {
+      headers["X-Admin-Pin"] = unlockedLogsPin;
+    }
+    const res = await fetch("api/attendance_logs", { headers });
+    if (res.status === 403) {
+      unlockedLogsPin = null;
+      renderLockedLogsState();
+      return;
+    }
+    const data = await res.json();
+    renderUnlockedLogsState(data.logs || []);
   } catch (err) {
     console.error("Gagal memuat log:", err);
   }
@@ -534,7 +718,7 @@ async function loadLogs() {
 // Load Users
 async function loadUsers() {
   try {
-    const res = await fetch("/api/users");
+    const res = await fetch("api/users");
     const data = await res.json();
     const users = data.users || [];
 
@@ -542,22 +726,28 @@ async function loadUsers() {
     if (regUserCountEl) regUserCountEl.innerText = users.length;
 
     const usersTbody = document.getElementById("users-tbody");
+    const colCount = appConfig.allow_delete ? 4 : 3;
     if (usersTbody) {
       if (users.length === 0) {
-        usersTbody.innerHTML = `<tr><td colspan="4" class="py-6 text-center text-zinc-500">Belum ada user terdaftar.</td></tr>`;
+        usersTbody.innerHTML = `<tr><td colspan="${colCount}" class="py-6 text-center text-zinc-500">Belum ada user terdaftar.</td></tr>`;
       } else {
-        usersTbody.innerHTML = users.map(u => `
-          <tr class="hover:bg-zinc-800/40 transition">
-            <td class="py-3 px-4 font-mono text-zinc-300 font-semibold">${escapeHtml(u.employee_id)}</td>
-            <td class="py-3 px-4 font-medium text-zinc-100">${escapeHtml(u.name)}</td>
-            <td class="py-3 px-4 text-zinc-500 font-mono text-xs">${u.created_at}</td>
-            <td class="py-3 px-4 text-right">
-              <button onclick="deleteUser('${escapeHtml(u.employee_id)}')" class="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-750 text-zinc-400 hover:text-zinc-200 border border-zinc-700 text-xs transition">
-                Hapus
-              </button>
-            </td>
-          </tr>
-        `).join("");
+        usersTbody.innerHTML = users.map(u => {
+          const actionCell = appConfig.allow_delete
+            ? `<td class="py-3 px-4 text-right">
+                 <button onclick="deleteUser('${escapeHtml(u.employee_id)}')" class="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-750 text-zinc-400 hover:text-zinc-200 border border-zinc-700 text-xs transition">
+                   Hapus
+                 </button>
+               </td>`
+            : "";
+          return `
+            <tr class="hover:bg-zinc-800/40 transition">
+              <td class="py-3 px-4 font-mono text-zinc-300 font-semibold">${escapeHtml(u.employee_id)}</td>
+              <td class="py-3 px-4 font-medium text-zinc-100">${escapeHtml(u.name)}</td>
+              <td class="py-3 px-4 text-zinc-500 font-mono text-xs">${u.created_at}</td>
+              ${actionCell}
+            </tr>
+          `;
+        }).join("");
       }
     }
   } catch (err) {
@@ -565,19 +755,96 @@ async function loadUsers() {
   }
 }
 
-// Delete User
-async function deleteUser(employeeId) {
-  if (!confirm(`Yakin ingin menghapus karyawan dengan ID ${employeeId}?`)) return;
+let pendingDeleteEmployeeId = null;
+
+// Delete User (buka modal konfirmasi + PIN)
+function deleteUser(employeeId) {
+  pendingDeleteEmployeeId = employeeId;
+  const modal = document.getElementById("modal-delete-pin");
+  const targetIdEl = document.getElementById("delete-target-id");
+  const pinWrapper = document.getElementById("delete-pin-wrapper");
+  const pinInput = document.getElementById("delete-pin-input");
+  const pinError = document.getElementById("delete-pin-error");
+
+  if (targetIdEl) targetIdEl.innerText = employeeId;
+  if (pinError) {
+    pinError.innerText = "";
+    pinError.classList.add("hidden");
+  }
+  if (pinInput) pinInput.value = "";
+
+  if (pinWrapper) {
+    if (appConfig.pin_required_for_delete) {
+      pinWrapper.classList.remove("hidden");
+      if (pinInput) pinInput.required = true;
+    } else {
+      pinWrapper.classList.add("hidden");
+      if (pinInput) pinInput.required = false;
+    }
+  }
+
+  if (modal) modal.classList.remove("hidden");
+  if (window.lucide) lucide.createIcons();
+  if (appConfig.pin_required_for_delete && pinInput) {
+    setTimeout(() => pinInput.focus(), 50);
+  }
+}
+
+function closeDeleteModal() {
+  const modal = document.getElementById("modal-delete-pin");
+  if (modal) modal.classList.add("hidden");
+  pendingDeleteEmployeeId = null;
+}
+
+async function submitDeleteUser(event) {
+  event.preventDefault();
+  if (!pendingDeleteEmployeeId) return;
+
+  const pinInput = document.getElementById("delete-pin-input");
+  const pinError = document.getElementById("delete-pin-error");
+  const btnDelete = document.getElementById("btn-confirm-delete");
+  const employeeId = pendingDeleteEmployeeId;
+
+  const headers = {};
+  if (appConfig.pin_required_for_delete) {
+    headers["X-Admin-Pin"] = pinInput ? pinInput.value : "";
+  }
+
+  if (btnDelete) {
+    btnDelete.disabled = true;
+    btnDelete.innerText = "Menghapus...";
+  }
 
   try {
-    const res = await fetch(`/api/users/${employeeId}`, { method: "DELETE" });
+    const res = await fetch(`api/users/${encodeURIComponent(employeeId)}`, {
+      method: "DELETE",
+      headers
+    });
     const data = await res.json();
-    if (data.success) {
+
+    if (res.ok && data.success) {
+      closeDeleteModal();
       showToast(`User ${employeeId} berhasil dihapus`, "info");
       loadUsers();
+    } else {
+      const msg = data.detail || data.message || "Gagal menghapus user";
+      if (pinError) {
+        pinError.innerText = msg;
+        pinError.classList.remove("hidden");
+      }
+      if (pinInput) {
+        pinInput.value = "";
+        pinInput.focus();
+      }
+      showToast(msg, "error");
     }
   } catch (err) {
     showToast("Gagal menghapus user", "error");
+  } finally {
+    if (btnDelete) {
+      btnDelete.disabled = false;
+      btnDelete.innerText = "Hapus Data";
+    }
   }
 }
 

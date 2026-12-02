@@ -23,6 +23,12 @@ if [ ! -d ".venv" ]; then
     .venv/bin/pip install -r requirements.txt
 fi
 
+# 2.5 Siapkan .env jika belum ada
+if [ ! -f ".env" ] && [ -f ".env.example" ]; then
+    echo "[INFO] Membuat file .env dari .env.example..."
+    cp .env.example .env
+fi
+
 # 3. Cek & Download Model ONNX jika belum ada
 mkdir -p models
 YUNET_MODEL="models/face_detection_yunet_2023mar.onnx"
