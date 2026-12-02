@@ -94,17 +94,26 @@ function updateClock() {
 
 // Tab Switcher
 function switchTab(tabId) {
+  if (tabId === "tab-registration" && !appConfig.allow_registration) {
+    return;
+  }
   activeTab = tabId;
   const tabs = ["tab-attendance", "tab-registration", "tab-logs"];
+  const activeCls = ["border-blue-500", "text-zinc-100"];
+  const inactiveCls = ["border-transparent", "text-zinc-400", "hover:text-zinc-200"];
+
   tabs.forEach(t => {
     const el = document.getElementById(t);
     const btn = document.getElementById("btn-" + t);
+    if (!el || !btn) return;
     if (t === tabId) {
       el.classList.remove("hidden");
-      btn.className = "px-4 py-3 text-sm font-medium border-b-2 border-blue-500 text-zinc-100 flex items-center gap-2 transition-colors";
+      btn.classList.remove(...inactiveCls);
+      btn.classList.add(...activeCls);
     } else {
       el.classList.add("hidden");
-      btn.className = "px-4 py-3 text-sm font-medium border-b-2 border-transparent text-zinc-400 hover:text-zinc-200 flex items-center gap-2 transition-colors";
+      btn.classList.remove(...activeCls);
+      btn.classList.add(...inactiveCls);
     }
   });
 
